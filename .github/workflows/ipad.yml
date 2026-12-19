@@ -1,0 +1,48 @@
+name: iPad engine
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      GX_BUNDLE_ID: com.dimapronko.generalszh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ammaarreshi/Generals-Mac-iOS-iPad
+          ref: c5c8c4d3e757033d9ab464f6bd6e15e91e0e742f
+          persist-credentials: false
+      - name: Dependencies
+        run: |
+          git submodule update --init references/fbraz3-dxvk
+          brew install ninja meson xcodegen glslang vulkan-headers
+          bash scripts/build/ios/fetch-moltenvk.sh
+          bash scripts/build/ios/stage-fonts.sh
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$HOME/vcpkg" >> "$GITHUB_ENV"
+          echo "VULKAN_SDK=$(brew --prefix vulkan-headers)" >> "$GITHUB_ENV"
+      - name: Configure
+        run: |
+          sed -i '' "/^c\(pp\)\{0,1\}_args =/s|\[|['-I$VULKAN_SDK/include', |" cmake/meson-arm64-ios-cross.ini.in
+          mvk="$HOME/GeneralsX/MoltenVK/MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/ios-arm64/MoltenVK.framework/MoltenVK"
+          test -f "$mvk"
+          cmake --preset ios-vulkan -DVulkan_LIBRARY="$mvk" -DVulkan_MoltenVK_LIBRARY="$mvk" -DCMAKE_BUILD_TYPE=Release
+      - name: Compile
+        run: cmake --build build/ios-vulkan --target z_generals -j 3
+      - name: Package for local signing
+        run: |
+          mkdir -p "$HOME/GeneralsX/GeneralsZH" Payload
+          sed -i '' -e 's/-allowProvisioningUpdates build/CODE_SIGNING_ALLOWED=NO build/' -e '/^echo "==> Re-signing"/,$d' scripts/build/ios/package-ios-zh.sh
+          bash scripts/build/ios/package-ios-zh.sh
+          cp -R build/ios-package/GeneralsXZH.app Payload/
+          codesign --force --deep --sign - Payload/GeneralsXZH.app
+          zip -qry GeneralsZH.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GeneralsZH
+          path: GeneralsZH.ipa
+          retention-days: 1
